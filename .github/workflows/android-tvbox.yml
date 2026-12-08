@@ -68,14 +68,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ \
             libx11-dev libxi-dev libxext-dev libxinerama-dev libxrandr-dev \
-            libgl-dev libgl1-mesa-dev libasound2-dev libpulse-dev
+            libxcursor-dev libxfixes-dev libxss-dev libxtst-dev libxxf86vm-dev \
+            libgl-dev libgl1-mesa-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdecor-0-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-dev \
+            libudev-dev libdbus-1-dev libibus-1.0-dev liburing-dev
 
       - name: Restore cached haxelibs
         id: cache-haxelib
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .haxelib
-          key: tvbox-haxelib-${{ matrix.abi }}-${{ hashFiles('hmm.json', 'scripts/android/patch-tvbox.py') }}
+          key: tvbox-haxelib-${{ hashFiles('hmm.json') }}
 
       - name: Setup haxelib and hmm
         run: |
@@ -86,7 +90,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-haxelib.outputs.cache-hit != 'true'
-        timeout-minutes: 60
+        timeout-minutes: 80
         env:
           # Print each git command, so a stuck download can be identified in the log.
           GIT_TRACE: "1"
@@ -96,7 +100,20 @@ jobs:
           # Abort stalled downloads instead of waiting forever.
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 180
-          haxelib --global run hmm install -q < /dev/null
+          for attempt in 1 2 3; do
+            timeout 25m haxelib --global run hmm install -q < /dev/null && exit 0
+            echo "::warning::Dependency install attempt $attempt failed or stalled."
+            rm -rf .haxelib && mkdir .haxelib
+          done
+          exit 1
+
+      # Saved before patching, so the cache always holds the untouched libraries.
+      - name: Cache haxelibs
+        if: steps.cache-haxelib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .haxelib
+          key: tvbox-haxelib-${{ hashFiles('hmm.json') }}
 
       - name: Patch libraries for TV boxes
         run: python3 scripts/android/patch-tvbox.py
