@@ -86,9 +86,17 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-haxelib.outputs.cache-hit != 'true'
+        timeout-minutes: 60
+        env:
+          # Print each git command, so a stuck download can be identified in the log.
+          GIT_TRACE: "1"
+          GIT_TERMINAL_PROMPT: "0"
         run: |
           git config --global advice.detachedHead false
-          haxelib --global run hmm install -q
+          # Abort stalled downloads instead of waiting forever.
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 180
+          haxelib --global run hmm install -q < /dev/null
 
       - name: Patch libraries for TV boxes
         run: python3 scripts/android/patch-tvbox.py
