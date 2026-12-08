@@ -25,7 +25,7 @@ class ControlsHandler
   /**
    * Returns whether the last input was sent through touch.
    */
-  public static var lastInputTouch(default, null):Bool = true;
+  public static var lastInputTouch(default, null):Bool = #if FEATURE_TV_MODE false #else true #end;
 
   /**
    * Returns whether there's a gamepad or keyboard devices connected and active.
@@ -144,11 +144,16 @@ class ControlsHandler
   @:noCompletion
   static function get_hasExternalInputDevice():Bool
   {
+    #if FEATURE_TV_MODE
+    // A TV box is always driven by a remote, keyboard or gamepad.
+    return true;
+    #else
     var gamepads:Bool = FlxG.gamepads.numActiveGamepads > 0;
     var keyboards:Bool = #if android KeyboardUtil.keyboardConnected #elseif ios KeyboardUtil.isKeyboardConnected() #else false #end;
     var chromebook:Bool = #if android extension.androidtools.Tools.isChromebook() #else false #end;
 
     return gamepads || keyboards || chromebook;
+    #end
   }
 
   @:noCompletion

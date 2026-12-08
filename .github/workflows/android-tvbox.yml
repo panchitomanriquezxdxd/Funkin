@@ -1,0 +1,164 @@
+# Builds Android APKs for TV boxes (tested target: Rockchip RK3528, Mali-450, 4 GB RAM).
+# See docs/COMPILING_TVBOX.md.
+
+name: Android TV box APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tv-mode:
+        type: boolean
+        description: Hide touch controls (play with remote, keyboard or gamepad)
+        default: true
+  push:
+    branches:
+      - main
+      - tvbox-rk3528
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-tvbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: APK ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            exclude-define: -DEXCLUDE_ARM64
+          - abi: arm64-v8a
+            exclude-define: -DEXCLUDE_ARMV7
+    env:
+      ANDROID_NDK_VERSION: 29.0.13113456
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+
+      - name: Checkout repo and assets
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android SDK and NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;$ANDROID_NDK_VERSION" "build-tools;35.0.0" "platforms;android-35" "platforms;android-36"
+
+      - name: Install Haxe
+        uses: funkincrew/ci-haxe@v3.2.7
+        with:
+          haxe-version: 4.3.7
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ \
+            libx11-dev libxi-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libgl-dev libgl1-mesa-dev libasound2-dev libpulse-dev
+
+      - name: Restore cached haxelibs
+        id: cache-haxelib
+        uses: actions/cache@v4
+        with:
+          path: .haxelib
+          key: tvbox-haxelib-${{ matrix.abi }}-${{ hashFiles('hmm.json', 'scripts/android/patch-tvbox.py') }}
+
+      - name: Setup haxelib and hmm
+        run: |
+          haxelib --global fixrepo || true
+          haxelib --never --global git haxelib https://github.com/FunkinCrew/haxelib.git funkin-patches --skip-dependencies
+          haxelib --never --global git hmm https://github.com/FunkinCrew/hmm funkin-patches
+          mkdir -p .haxelib
+
+      - name: Install dependencies
+        if: steps.cache-haxelib.outputs.cache-hit != 'true'
+        run: |
+          git config --global advice.detachedHead false
+          haxelib --global run hmm install -q
+
+      - name: Patch libraries for TV boxes
+        run: python3 scripts/android/patch-tvbox.py
+
+      - name: Build tools and native libraries
+        run: |
+          (cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml)
+          haxelib run lime rebuild linux -64 -release
+          haxelib run lime config ANDROID_SDK "$ANDROID_HOME"
+          haxelib run lime config ANDROID_NDK_ROOT "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          haxelib run lime config JAVA_HOME "$JAVA_HOME"
+          haxelib run lime config ANDROID_SETUP true
+          haxelib run lime rebuild android -release
+
+      # With the KEYSTORE_* secrets the APK keeps the same signature between builds,
+      # so it can be updated in place. Without them a throwaway key is generated.
+      - name: Setup signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/tvbox.keystore"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret. Using a temporary key: uninstall the app before installing a newer build."
+            KEYSTORE_ALIAS=tvbox
+            KEYSTORE_PASSWORD=tvbox-temporary
+            keytool -genkeypair -keystore "$KEYSTORE_PATH" -alias "$KEYSTORE_ALIAS" \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=TV box build"
+          fi
+          {
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH"
+            echo "KEYSTORE_ALIAS=$KEYSTORE_ALIAS"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+          } > .env
+
+      - name: Build APK
+        env:
+          TV_MODE_DEFINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.tv-mode) && '-DFEATURE_TV_MODE' || '-DNO_FEATURE_TV_MODE' }}
+        run: |
+          # ASTC is off because the Mali-450 can't read it. Store services are off
+          # because most TV boxes don't ship Google Play services.
+          haxelib run lime build android -release \
+            ${{ matrix.exclude-define }} \
+            "$TV_MODE_DEFINE" \
+            -DNO_FEATURE_COMPRESSED_TEXTURES \
+            -DNO_FEATURE_NEWGROUNDS \
+            -DNO_FEATURE_MOBILE_ADVERTISEMENTS \
+            -DNO_FEATURE_MOBILE_IAP \
+            -DNO_FEATURE_MOBILE_IAR \
+            -DNO_FEATURE_MOBILE_AGESIGNALS
+
+      - name: Collect and check APK
+        run: |
+          APK=$(find export/release/android/bin/app/build/outputs/apk -name '*.apk' | head -n 1)
+          test -n "$APK"
+          mkdir -p dist
+          cp "$APK" "dist/Funkin-tvbox-${{ matrix.abi }}.apk"
+          ABIS=$(unzip -Z1 "$APK" 'lib/*' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          echo "ABIs in APK: $ABIS"
+          test "$ABIS" = "${{ matrix.abi }} "
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "dist/Funkin-tvbox-${{ matrix.abi }}.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Funkin-tvbox-${{ matrix.abi }}
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0

@@ -204,6 +204,19 @@ class Project extends HXProject
   static final EXCLUDE_ARMV7:FeatureFlag = "EXCLUDE_ARMV7";
 
   /**
+   * `-DEXCLUDE_ARM64`
+   * If this flag is enabled, arm64 won't be compiled when building android.
+   */
+  static final EXCLUDE_ARM64:FeatureFlag = "EXCLUDE_ARM64";
+
+  /**
+   * `-DFEATURE_TV_MODE`
+   * For Android TV boxes: assume there is no touchscreen, so touch controls are hidden
+   * and the game is played with a remote, keyboard or gamepad.
+   */
+  static final FEATURE_TV_MODE:FeatureFlag = "FEATURE_TV_MODE";
+
+  /**
    * `-DFORCE_BLEND_SHADER`
    * If this flag is enabled, the game will force the use of shaders to render
    * certain blend modes, even if the device supports the needed OpenGL extensions.
@@ -690,6 +703,11 @@ class Project extends HXProject
         this.excludeArchitectures.push(Architecture.ARMV7);
       }
 
+      if (EXCLUDE_ARM64.isEnabled(this))
+      {
+        this.excludeArchitectures.push(Architecture.ARM64);
+      }
+
       if (isRelease())
       {
         if (envConfig != null)
@@ -824,6 +842,8 @@ class Project extends HXProject
     // Should be false unless explicitly requested.
     GITHUB_BUILD.apply(this, false);
     EXCLUDE_ARMV7.apply(this, false);
+    EXCLUDE_ARM64.apply(this, false);
+    FEATURE_TV_MODE.apply(this, false);
 
     // Should be true unless explicitly requested.
     HARDCODED_CREDITS.apply(this, true);
