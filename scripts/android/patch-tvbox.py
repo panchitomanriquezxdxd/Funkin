@@ -164,6 +164,52 @@ def main():
 """,
     )
 
+    # 5. Optional (-Dtvbox_16bit): upload textures as RGBA4444. Unlike ASTC, every
+    #    GLES 2.0 GPU supports it. It halves video memory and bandwidth, at the cost
+    #    of some color banding in gradients.
+    patch(
+        openfl / "src/openfl/display3D/textures/TextureBase.hx",
+        """		#else
+		__uploadTexture2D(__textureTarget, image.buffer.width, image.buffer.height, internalFormat, format, image.data);
+		#end
+
+		__context.__bindGLTexture2D(null);
+""",
+        """		#else
+		#if (android && tvbox_16bit)
+		if (internalFormat != gl.ALPHA && image.buffer.bitsPerPixel == 32)
+		{
+			var w = image.buffer.width;
+			var h = image.buffer.height;
+			var src = image.data;
+			var out = new lime.utils.UInt16Array(w * h);
+			var bgra = image.buffer.format == lime.graphics.PixelFormat.BGRA32;
+			var ri = bgra ? 2 : 0;
+			var bi = bgra ? 0 : 2;
+			var o = 0;
+			for (i in 0...w * h)
+			{
+				var r = Std.int((src[o + ri] * 15 + 127) / 255);
+				var g = Std.int((src[o + 1] * 15 + 127) / 255);
+				var b = Std.int((src[o + bi] * 15 + 127) / 255);
+				var a = Std.int((src[o + 3] * 15 + 127) / 255);
+				out[i] = (r << 12) | (g << 8) | (b << 4) | a;
+				o += 4;
+			}
+			gl.texImage2D(__textureTarget, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_SHORT_4_4_4_4, out);
+			// Force the next upload to reallocate: __uploadTexture2D assumes 8-bit data.
+			__memoryWidth = 0;
+			__memoryHeight = 0;
+		}
+		else
+		#end
+		__uploadTexture2D(__textureTarget, image.buffer.width, image.buffer.height, internalFormat, format, image.data);
+		#end
+
+		__context.__bindGLTexture2D(null);
+""",
+    )
+
 
 if __name__ == "__main__":
     main()

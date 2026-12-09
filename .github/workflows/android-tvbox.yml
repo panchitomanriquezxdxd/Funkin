@@ -10,6 +10,10 @@ on:
         type: boolean
         description: Hide touch controls (play with remote, keyboard or gamepad)
         default: true
+      texture-16bit:
+        type: boolean
+        description: Upload textures as 16-bit (half the video memory, slight color banding)
+        default: true
   push:
     branches:
       - main
@@ -155,6 +159,7 @@ jobs:
 
       - name: Build APK
         env:
+          TEXTURE_DEFINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.texture-16bit) && '-Dtvbox_16bit' || '-Dtvbox_full_color' }}
           TV_MODE_DEFINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.tv-mode) && '-DFEATURE_TV_MODE' || '-DNO_FEATURE_TV_MODE' }}
         run: |
           # ASTC is off because the Mali-450 can't read it. Store services are off
@@ -162,6 +167,7 @@ jobs:
           haxelib run lime build android -release \
             ${{ matrix.exclude-define }} \
             "$TV_MODE_DEFINE" \
+            "$TEXTURE_DEFINE" \
             -DNO_FEATURE_COMPRESSED_TEXTURES \
             -DNO_FEATURE_NEWGROUNDS \
             -DNO_FEATURE_MOBILE_ADVERTISEMENTS \
